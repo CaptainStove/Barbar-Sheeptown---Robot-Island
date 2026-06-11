@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>C64RIR</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        :root {
+            /* Authentic C64 Color Palette */
+            --c64-black: #000000;
+            --c64-white: #FFFFFF;
+            --c64-red: #883932;
+            --c64-cyan: #78C3C0;
+            --c64-purple: #8B3F96;
+            --c64-green: #588D43;
+            --c64-blue: #352879;
+            --c64-yellow: #C9D487;
+            --c64-orange: #8A462D;
+            --c64-brown: #8B5429;
+            --c64-lightred: #C57B76;
+            --c64-darkgrey: #4A4A4A;
+            --c64-grey: #808080;
+            --c64-lightgreen: #A3CE8E;
+            --c64-lightblue: #6C5EB5;
+            --c64-lightgrey: #C3C3C3;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            color: var(--c64-lightblue);
+            font-family: 'Press Start 2P', monospace;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            touch-action: none; /* Prevent scrolling on mobile */
+            overflow: hidden;
+        }
+
+        #monitor-bezel {
+            background-color: var(--c64-lightblue);
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8) inset, 0 10px 30px rgba(0,0,0,0.9);
+            position: relative;
+        }
+
+        #screen-container {
+            position: relative;
+            width: 640px;
+            height: 400px;
+            background-color: var(--c64-blue);
+            overflow: hidden;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5) inset;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            image-rendering: pixelated; /* Essential for crisp pixel art */
+            display: block;
+        }
+
+        /* CRT Scanline & Curvature Effects */
+        .scanlines {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            background-size: 100% 4px, 6px 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .crt-curve {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 40px 10px rgba(0,0,0,0.6);
+            border-radius: 10px;
+            pointer-events: none;
+            z-index: 11;
+        }
+
+        /* Mobile Controls */
+        #mobile-controls {
+            display: none;
+            margin-top: 20px;
+            width: 200px;
+            height: 150px;
+            position: relative;
+        }
+
+        .dpad-btn {
+            position: absolute;
+            background-color: var(--c64-lightblue);
+            color: var(--c64-blue);
+            border: 4px solid var(--c64-blue);
+            font-family: 'Press Start 2P', monospace;
+            font-size: 16px;
+            width: 60px;
+            height: 60px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none;
+            cursor: pointer;
+            border-radius: 10px;
+            box-shadow: 0 4px 0 var(--c64-blue);
+        }
+
+        .dpad-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 0 0 var(--c64-blue);
+        }
+
+        #btn-up { top: 0; left: 70px; }
+        #btn-left { top: 70px; left: 0; }
+        #btn-right { top: 70px; left: 140px; }
+        #btn-down { top: 70px; left: 70px; }
+
+        /* Responsive Layout */
+        @media (max-width: 768px) {
+            #monitor-bezel { padding: 15px; border-radius: 10px; }
+            #screen-container { width: 320px; height: 200px; }
+            #mobile-controls { display: block; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="monitor-bezel">
+        <div id="screen-container">
+            <!-- Native C64 Resolution is 320x200 -->
+            <canvas id="gameCanvas" width="320" height="200"></canvas>
+            <div class="scanlines"></div>
+            <div class="crt-curve"></div>
+        </div>
+    </div>
+
+    <div id="mobile-controls">
+        <div id="btn-up" class="dpad-btn">W</div>
+        <div id="btn-left" class="dpad-btn">A</div>
+        <div id="btn-right" class="dpad-btn">D</div>
+        <div id="btn-down" class="dpad-btn">S</div>
+    </div>
+
+<script>
+    // Configuration & Constants
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // C64 Colors mapped to JS
+    const COLORS = {
+        black: '#000000', white: '#FFFFFF', red: '#883932', cyan: '#78C3C0',
+        purple: '#8B3F96', green: '#588D43', blue: '#352879', yellow: '#C9D487',
+        orange: '#8A462D', brown: '#8B5429', lightred: '#C57B76', darkgrey: '#4A4A4A',
+        grey: '#808080', lightgreen: '#A3CE8E', lightblue: '#6C5EB5', lightgrey: '#C3C3C3'
+    };
+
+    // Grid System: 40 cols x 25 rows (8x8 pixels per char)
+    const COLS = 40;
+    const ROWS = 25;
+    const MAP_ROWS = 20; // Top 20 rows for map
+    const UI_ROWS = 5;   // Bottom 5 rows for UI
+    const CHAR_W = 8;
+    const CHAR_H = 8;
+
+    // Tile Types
+    const TILE = {
+        WATER: 0, GRASS: 1, TREE: 2, ROCK: 3, BROKEN_BLDG: 4, 
+        FIXED_BLDG: 5, SCRAP_WOOD: 6, SCRAP_METAL: 7, WORKBENCH: 8
+    };
+
+    // Game State
+    let gameState = 'BOOT'; // BOOT, PLAY, WIN
+    let map = [];
+    let bootTimer = 0;
+    let bootPhase = 0;
+    let cursorBlink = true;
+    
+    let player = {
+        x: 20, y: 10,
+        wood: 0, metal: 0,
+        hasTools: false
+    };
+
+    let stats = {
+        buildingsTotal: 5,
+        buildingsFixed: 0,
+        message: "FIND SCRAP TO BUILD TOOLS!",
+        msgTimer: 150
+    };
+
+    // Input state
+    let lastKeyTimer = 0;
+
+    // Wait for fonts to load before starting
+    document.fonts.ready.then(() => {
+        ctx.font = "8px 'Press Start 2P'";
+        ctx.textBaseline = "top";
+        ctx.imageSmoothingEnabled = false;
+        generateMap();
+        requestAnimationFrame(gameLoop);
+    });
+
+    // --- Map Generation ---
+    function generateMap() {
+        for (let y = 0; y < MAP_ROWS; y++) {
+            map[y] = [];
+            for (let x = 0; x < COLS; x++) {
+                // Create an island shape using distance from center
+                let dx = x - 20;
+                let dy = y - 10;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                
+                // Add some noise to the island edge
+                let noise = Math.random() * 3 - 1.5; 
+                
+                if (dist + noise < 9) {
+                    map[y][x] = TILE.GRASS;
+                } else {
+                    map[y][x] = TILE.WATER;
+                }
+            }
+        }
+
+        // Helper to place items safely on grass
+        function placeItems(type, count, minDist, maxDist) {
+            let placed = 0;
+            let attempts = 0;
+            while(placed < count && attempts < 1000) {
+                let x = Math.floor(Math.random() * COLS);
+                let y = Math.floor(Math.random() * MAP_ROWS);
+                let dx = x - 20; let dy = y - 10;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                
+                // Don't place on player spawn (20,10) or existing non-grass items
+                if (map[y][x] === TILE.GRASS && (x !== 20 || y !== 10) && dist >= minDist && dist <= maxDist) {
+                    map[y][x] = type;
+                    placed++;
+                }
+                attempts++;
+            }
+        }
+
+        // Place Workbench near center
+        placeItems(TILE.WORKBENCH, 1, 1, 3);
+        
+        // Place initial scrap near center for easy early game
+        placeItems(TILE.SCRAP_WOOD, 6, 1, 6);
+        placeItems(TILE.SCRAP_METAL, 6, 1, 6);
+
+        // Place Resources
+        placeItems(TILE.TREE, 15, 3, 9);
+        placeItems(TILE.ROCK, 15, 3, 9);
+
+        // Place Broken Buildings
+        placeItems(TILE.BROKEN_BLDG, stats.buildingsTotal, 4, 9);
+    }
+
+    // --- Rendering Helpers ---
+    function drawChar(char, col, row, fgColor, bgColor = null) {
+        let x = col * CHAR_W;
+        let y = row * CHAR_H;
+        
+        if (bgColor) {
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(x, y, CHAR_W, CHAR_H);
+        }
+        
+        ctx.fillStyle = fgColor;
+        ctx.fillText(char, x, y);
+    }
+
+    function printText(str, col, row, fgColor, bgColor = null) {
+        for (let i = 0; i < str.length; i++) {
+            drawChar(str[i], col + i, row, fgColor, bgColor);
+        }
+    }
+
+    // --- Boot Sequence logic ---
+    const bootSequence = [
+        { text: "    **** COMMODORE 64 BASIC V2 ****", y: 1 },
+        { text: " 64K RAM SYSTEM  38911 BASIC BYTES FREE", y: 3 },
+        { text: "READY.", y: 5 },
+        { text: "LOAD \"ISLAND REPAIR\",8,1", y: 6 },
+        { text: "SEARCHING FOR ISLAND REPAIR", y: 8 },
+        { text: "LOADING", y: 9 },
+        { text: "READY.", y: 10 },
+        { text: "RUN", y: 11 }
+    ];
+
+    function drawBootScreen() {
+        ctx.fillStyle = COLORS.blue;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        let linesToDraw = Math.min(bootPhase, bootSequence.length);
+        
+        for (let i = 0; i < linesToDraw; i++) {
+            printText(bootSequence[i].text, 0, bootSequence[i].y, COLORS.lightblue);
+        }
+
+        // Draw cursor
+        if (cursorBlink) {
+            let cursorY = bootSequence[Math.max(0, linesToDraw - 1)].y + 1;
+            if (bootPhase === 0) cursorY = 0;
+            drawChar("█", 0, cursorY, COLORS.lightblue);
+        }
+
+        bootTimer++;
+        if (bootTimer % 30 === 0) cursorBlink = !cursorBlink;
+
+        if (bootTimer > 60 && bootPhase < bootSequence.length) {
+            bootPhase++;
+            bootTimer = 30; // Speed up subsequent lines
+        }
+
+        if (bootPhase >= bootSequence.length && bootTimer > 90) {
+            gameState = 'PLAY';
+        }
+    }
+
+    // --- Main Game Rendering ---
+    function drawGame() {
+        // Clear screen
+        ctx.fillStyle = COLORS.blue;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // 1. Draw Map
+        for (let y = 0; y < MAP_ROWS; y++) {
+            for (let x = 0; x < COLS; x++) {
+                let t = map[y][x];
+                switch(t) {
+                    case TILE.WATER:
+                        drawChar("~", x, y, COLORS.cyan, COLORS.blue);
+                        break;
+                    case TILE.GRASS:
+                        // Make grass look slightly textured
+                        let char = (x+y)%3 === 0 ? "." : " ";
+                        drawChar(char, x, y, COLORS.green, COLORS.black);
+                        break;
+                    case TILE.TREE:
+                        drawChar("♠", x, y, COLORS.lightgreen, COLORS.black);
+                        break;
+                    case TILE.ROCK:
+                        drawChar("▲", x, y, COLORS.grey, COLORS.black);
+                        break;
+                    case TILE.BROKEN_BLDG:
+                        drawChar("⌂", x, y, COLORS.red, COLORS.black);
+                        break;
+                    case TILE.FIXED_BLDG:
+                        drawChar("⌂", x, y, COLORS.yellow, COLORS.black);
+                        break;
+                    case TILE.SCRAP_WOOD:
+                        drawChar("≡", x, y, COLORS.brown, COLORS.black);
+                        break;
+                    case TILE.SCRAP_METAL:
+                        drawChar("=", x, y, COLORS.lightgrey, COLORS.black);
+                        break;
+                    case TILE.WORKBENCH:
+                        drawChar("W", x, y, COLORS.purple, COLORS.black);
+                        break;
+                }
+            }
+        }
+
+        // 2. Draw Player
+        drawChar("☻", player.x, player.y, COLORS.white, COLORS.black);
+
+        // 3. Draw UI Border
+        for(let x=0; x<COLS; x++) {
+            drawChar("=", x, MAP_ROWS, COLORS.lightblue, COLORS.blue);
+        }
+
+        // 4. Draw Stats
+        let toolStr = player.hasTools ? "AXE,PICKAXE" : "NONE";
+        printText(`WOOD:${player.wood.toString().padStart(2,'0')} METAL:${player.metal.toString().padStart(2,'0')}`, 1, 21, COLORS.lightblue);
+        printText(`TOOLS: ${toolStr}`, 1, 22, COLORS.lightblue);
+        printText(`BUILDINGS FIXED: ${stats.buildingsFixed}/${stats.buildingsTotal}`, 1, 23, COLORS.yellow);
+
+        // 5. Draw Messages
+        if (stats.msgTimer > 0) {
+            printText(stats.message.padEnd(38, ' '), 1, 24, COLORS.white);
+            stats.msgTimer--;
+        }
+    }
+
+    function showMsg(text) {
+        stats.message = text;
+        stats.msgTimer = 180; // 3 seconds at 60fps
+    }
+
+    // --- Game Logic ---
+    function tryMove(dx, dy) {
+        let nx = player.x + dx;
+        let ny = player.y + dy;
+
+        // Bounds check
+        if (nx < 0 || nx >= COLS || ny < 0 || ny >= MAP_ROWS) return;
+
+        let targetTile = map[ny][nx];
+
+        // Interaction Logic
+        if (targetTile === TILE.WATER) {
+            return; // Blocked
+        }
+        else if (targetTile === TILE.GRASS || targetTile === TILE.FIXED_BLDG) {
+            // Walk freely
+            player.x = nx; player.y = ny;
+        }
+        else if (targetTile === TILE.SCRAP_WOOD) {
+            player.wood++;
+            map[ny][nx] = TILE.GRASS;
+            player.x = nx; player.y = ny;
+            showMsg("FOUND SCRAP WOOD (+1 W)");
+        }
+        else if (targetTile === TILE.SCRAP_METAL) {
+            player.metal++;
+            map[ny][nx] = TILE.GRASS;
+            player.x = nx; player.y = ny;
+            showMsg("FOUND SCRAP METAL (+1 M)");
+        }
+        else if (targetTile === TILE.TREE) {
+            if (player.hasTools) {
+                player.wood += 3;
+                map[ny][nx] = TILE.GRASS;
+                showMsg("CHOPPED TREE (+3 WOOD)");
+            } else {
+                showMsg("NEED TOOLS TO CHOP TREES");
+            }
+        }
+        else if (targetTile === TILE.ROCK) {
+            if (player.hasTools) {
+                player.metal += 3;
+                map[ny][nx] = TILE.GRASS;
+                showMsg("MINED ROCK (+3 METAL)");
+            } else {
+                showMsg("NEED TOOLS TO MINE ROCKS");
+            }
+        }
+        else if (targetTile === TILE.WORKBENCH) {
+            if (!player.hasTools) {
+                if (player.wood >= 4 && player.metal >= 4) {
+                    player.wood -= 4;
+                    player.metal -= 4;
+                    player.hasTools = true;
+                    showMsg("CRAFTED TOOLS! NOW CHOP & MINE.");
+                } else {
+                    showMsg("WORKBENCH: NEED 4 WOOD & 4 METAL");
+                }
+            } else {
+                showMsg("WORKBENCH: YOU ALREADY HAVE TOOLS");
+            }
+        }
+        else if (targetTile === TILE.BROKEN_BLDG) {
+            if (player.wood >= 5 && player.metal >= 5) {
+                player.wood -= 5;
+                player.metal -= 5;
+                map[ny][nx] = TILE.FIXED_BLDG;
+                stats.buildingsFixed++;
+                
+                if (stats.buildingsFixed >= stats.buildingsTotal) {
+                    showMsg("ISLAND REPAIRED! YOU WIN!");
+                    gameState = 'WIN';
+                } else {
+                    showMsg("BUILDING REPAIRED!");
+                }
+            } else {
+                showMsg("REPAIR: NEED 5 WOOD & 5 METAL");
+            }
+        }
+    }
+
+    // --- Input Handling ---
+    const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, 
+                   w: false, s: false, a: false, d: false };
+
+    window.addEventListener('keydown', (e) => {
+        if(keys.hasOwnProperty(e.key)) keys[e.key] = true;
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if(keys.hasOwnProperty(e.key)) keys[e.key] = false;
+    });
+
+    // Touch controls bindings
+    function bindTouch(id, key) {
+        const btn = document.getElementById(id);
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+        btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+        btn.addEventListener('mousedown', (e) => { e.preventDefault(); keys[key] = true; });
+        btn.addEventListener('mouseup', (e) => { e.preventDefault(); keys[key] = false; });
+        btn.addEventListener('mouseleave', (e) => { e.preventDefault(); keys[key] = false; });
+    }
+
+    bindTouch('btn-up', 'w');
+    bindTouch('btn-down', 's');
+    bindTouch('btn-left', 'a');
+    bindTouch('btn-right', 'd');
+
+    function processInput() {
+        if (gameState !== 'PLAY') return;
+
+        lastKeyTimer++;
+        if (lastKeyTimer < 6) return; // Prevent moving too fast (C64 feel)
+
+        let moved = false;
+        if (keys.ArrowUp || keys.w)   { tryMove(0, -1); moved = true; }
+        else if (keys.ArrowDown || keys.s) { tryMove(0, 1); moved = true; }
+        else if (keys.ArrowLeft || keys.a) { tryMove(-1, 0); moved = true; }
+        else if (keys.ArrowRight || keys.d){ tryMove(1, 0); moved = true; }
+
+        if (moved) lastKeyTimer = 0;
+    }
+
+    // --- Main Loop ---
+    function gameLoop() {
+        if (gameState === 'BOOT') {
+            drawBootScreen();
+        } else if (gameState === 'PLAY' || gameState === 'WIN') {
+            processInput();
+            drawGame();
+        }
+        
+        requestAnimationFrame(gameLoop);
+    }
+
+</script>
+</body>
+</html>
